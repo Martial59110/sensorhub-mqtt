@@ -1,10 +1,10 @@
 # Contrat MQTT SensorHub
 
-Gabarit : `sensorhub/{id}/{type}`
+Gabarit que j'ai pris : `sensorhub/{id}/{type}`
 
-Un seul abonnement pour toutes les mesures : `sensorhub/+/telemetry`
+Pour toutes les mesures d'un coup : `sensorhub/+/telemetry`
 
-Le lieu n'est pas dans le topic (il peut changer). L'identifiant n'est pas répété dans le payload.
+Pas de salon/cave dans le topic, sinon si je bouge le capteur ça casse. L'id est deja dans le topic donc je le remets pas dans le json.
 
 | Topic | Sens | QoS | Retenu | Exemple de payload |
 |---|---|---|---|---|
@@ -13,38 +13,41 @@ Le lieu n'est pas dans le topic (il peut changer). L'identifiant n'est pas rép�
 | `sensorhub/{id}/cmd` | app → objet | 1 | non | `{"v":1,"periode_s":5}` |
 | `sensorhub/{id}/ack` | objet → app | 1 | non | `{"v":1,"ts":"2026-12-09T13:51:02Z","periode_s":5}` |
 
-Unités : température en °C, humidité en %. `ts` en ISO 8601 UTC (Z). `v` = version du contrat.
+Temp en °C, humidite en %. Le `ts` c'est ISO avec un Z a la fin (UTC). `v` c'est au cas ou on change le format plus tard.
 
-## Justifications
+## Pourquoi ces QoS / retenu
 
-- telemetry QoS 0, pas retenu : une mesure fréquente, la suivante arrive vite ; retenir noierait l'abonné avec une vieille valeur.
-- status QoS 1, retenu : l'app doit connaître le dernier état dès l'abonnement, sans attendre que tous les capteurs publient.
-- cmd QoS 1, pas retenu : une commande doit arriver au moins une fois ; retenir rejouerait un vieux réglage à un objet qui se reconnecte.
-- ack QoS 1, pas retenu : accusé ponctuel, pas un état.
+telemetry qos 0 pas retenu : on envoie toutes les 5s, si j'en perds une c'est pas grave. Si je retiens, un gars qui s'abonne recupere une vieille mesure.
 
-Un même topic n'est jamais utilisé dans les deux sens.
+status qos 1 et retenu : faut savoir qui est en ligne des qu'on ouvre le sub, sans attendre que les 3 capteurs reparlent.
 
-## Vérification statut retenu et testament
+cmd qos 1 pas retenu : je veux que la commande arrive. Si je retiens, un capteur qui reconnecte se retaperait un vieux ordre.
 
-Terminal 1 :
+ack qos 1 pas retenu : c'est juste "ok j'ai pris la commande", c'est pas un etat.
+
+J'utilise pas le meme topic dans les 2 sens.
+
+## Verif retenu + testament
+
+Term 1 :
 
 ```
 docker exec -it mosquitto mosquitto_sub -t 'sensorhub/+/status' -v
 ```
 
-Terminal 2, publier puis rester connecté :
+Term 2 :
 
 ```
 docker exec -it mosquitto mosquitto_pub -t sensorhub/thermo-01/status -m online -q 1 -r
 docker exec -it mosquitto mosquitto_pub -i thermo-01 -t sensorhub/thermo-01/telemetry -l --will-topic sensorhub/thermo-01/status --will-payload offline --will-qos 1 --will-retain
 ```
 
-Sans `-r` sur le `online`, un abonné qui arrive après ne voit pas le statut.
+Sans le `-r` le 2e sub voit rien.
 
-Couper sans prévenir (terminal 3) :
+Pour simuler une panne :
 
 ```
 docker exec mosquitto pkill -9 -f thermo-01
 ```
 
-L'abonné reçoit `offline`. Ctrl+D / fermeture propre : le testament ne part pas, l'objet doit publier `offline` lui-même.
+La on recoit `offline`. Si je ferme proprement (Ctrl+C / Ctrl+D) le testament part pas, faut que le capteur envoie offline lui meme.
